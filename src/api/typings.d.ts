@@ -149,6 +149,66 @@ declare namespace API {
     isDelete?: number
   }
 
+  /** 列表接口返回的对话历史 VO：user 消息已剥掉附件正文，只保留用户原话 text + 附件元数据 */
+  type ChatHistoryVO = {
+    id?: IdType
+    appId?: IdType
+    userId?: IdType
+    messageType?: string
+    text?: string
+    attachments?: AttachmentVO[]
+    createTime?: string
+    updateTime?: string
+  }
+
+  /** 附件元数据（列表场景不吐正文，content 恒为 null） */
+  type AttachmentVO = {
+    id?: IdType
+    fileName?: string
+    fileType?: string
+    mimeType?: string
+    fileSize?: number
+    url?: string
+    content?: string
+  }
+
+  /** 附件详情（文本带全文，图片只带 url） */
+  type AttachmentDetailVO = {
+    id?: IdType
+    appId?: IdType
+    fileName?: string
+    fileType?: string
+    mimeType?: string
+    fileSize?: number
+    url?: string
+    content?: string
+  }
+
+  type PageChatHistoryVO = {
+    records?: ChatHistoryVO[]
+    pageNumber?: number
+    pageSize?: number
+    totalPage?: number
+    totalRow?: number
+    optimizeCountQuery?: boolean
+  }
+
+  type BaseResponsePageChatHistoryVO = {
+    code?: number
+    data?: PageChatHistoryVO
+    message?: string
+  }
+
+  type BaseResponseAttachmentDetailVO = {
+    code?: number
+    data?: AttachmentDetailVO
+    message?: string
+  }
+
+  type getAttachmentContentParams = {
+    id: IdType
+  }
+
   type ChatHistoryQueryRequest = {
     pageNum?: number
     pageSize?: number

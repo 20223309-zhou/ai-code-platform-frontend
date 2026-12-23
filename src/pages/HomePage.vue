@@ -14,8 +14,8 @@ import { getDeployUrl } from '@/config/env'
 import AppCard from '@/components/AppCard.vue'
 import {
   CHAT_UPLOAD_ACCEPT,
-  CHAT_UPLOAD_MAX_SIZE_MB,
   collectValidChatUploads,
+  getChatUploadHint,
   summarizeUploadedFiles,
 } from '@/utils/chatUploads'
 import { collectPastedImageFiles } from '@/utils/clipboardUploads'
@@ -118,9 +118,7 @@ const templates = [
 ]
 
 const hasMyApps = computed(() => myApps.value.length > 0)
-const uploadHint = computed(
-  () => `支持图片和txt、md文档，单个文件不超过 ${CHAT_UPLOAD_MAX_SIZE_MB}MB`,
-)
+const uploadHint = computed(() => getChatUploadHint())
 
 const setPrompt = (prompt: string, label: string) => {
   // 再点一次当前选中的示例：取消常亮并把输入框清空

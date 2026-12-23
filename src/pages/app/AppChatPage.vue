@@ -84,7 +84,20 @@
           </div>
           <div v-for="(message, index) in messages" :key="index" :id="`msg-${index}`" class="message-item">
             <div v-if="message.type === 'user'" class="user-message">
-              <div class="message-content">{{ message.content }}</div>
+              <div class="user-message-body">
+                <div class="message-content">{{ message.content }}</div>
+                <div v-if="message.attachments && message.attachments.length > 0" class="message-attachments">
+                  <button
+                    v-for="(att, idx) in message.attachments"
+                    :key="att.id ?? idx"
+                    type="button"
+                    class="message-attachment-chip"
+                    @click="openAttachmentDetail(att)"
+                  >
+                    {{ att.fileName || '附件' }}
+                  </button>
+                </div>
+              </div>
               <div class="message-avatar">
                 <a-avatar :src="loginUserStore.loginUser.userAvatar" />
               </div>
@@ -361,6 +374,30 @@
         :deploy-url="deployUrl"
         @open-site="openDeployedSite"
     />
+
+    <!-- 附件详情弹窗：文本显示全文，图片显示预览 -->
+    <a-modal
+      v-model:open="attachmentDetailVisible"
+      :title="attachmentDetail?.fileName || '附件详情'"
+      :footer="null"
+      width="720px"
+      destroy-on-close
+    >
+      <a-spin :spinning="attachmentDetailLoading">
+        <template v-if="attachmentDetail">
+          <template v-if="attachmentDetail.fileType === 'image'">
+            <img
+              v-if="attachmentDetail.url"
+              :src="attachmentDetail.url"
+              :alt="attachmentDetail.fileName"
+              class="attachment-detail-image"
+            />
+            <p v-else class="attachment-detail-empty">图片地址不可用</p>
+          </template>
+          <pre v-else class="attachment-detail-content">{{ attachmentDetail.content || '（无内容）' }}</pre>
+        </template>
+      </a-spin>
+    </a-modal>
   </div>
 </template>
 
@@ -380,7 +417,7 @@ import {
   deployApp as deployAppApi,
   deleteApp as deleteAppApi,
 } from '@/api/appController'
-import { listAppChatHistory } from '@/api/chatHistoryController'
+import { listAppChatHistory, getAttachmentContent } from '@/api/chatHistoryController'
 import { generateAppPlan, restartGeneration, type AppPlanItem } from '@/api/appPlanController'
 import { CodeGenTypeEnum, formatCodeGenType } from '@/utils/codeGenTypes'
 import { DEFAULT_MODEL_NAME, loadModelOptions, pickDefaultModelName } from '@/utils/aiModels'
@@ -398,8 +435,8 @@ import { API_BASE_URL, getStaticPreviewUrl } from '@/config/env'
 import { VisualEditor, type ElementInfo } from '@/utils/visualEditor'
 import {
   CHAT_UPLOAD_ACCEPT,
-  CHAT_UPLOAD_MAX_SIZE_MB,
   collectValidChatUploads,
+  getChatUploadHint,
   summarizeUploadedFiles,
 } from '@/utils/chatUploads'
 import { collectPastedImageFiles } from '@/utils/clipboardUploads'
@@ -430,16 +467,12 @@ const appId = ref<any>()
 interface Message {
   type: 'user' | 'ai'
   content: string
+  /** 用户消息挂载的附件（历史来自后端 attachments；实时发送由本地文件构造） */
+  attachments?: API.AttachmentVO[]
   loading?: boolean
   thinking?: string
   thinkingExpanded?: boolean
   createTime?: string
-}
-
-interface HistoryMessageContentItem {
-  text?: string
-  url?: string
-  type?: string
 }
 
 const messages = ref<Message[]>([])
@@ -482,6 +515,40 @@ const deployUrl = ref('')
 
 // 上传文件相关
 const uploadedFiles = ref<File[]>([])
+
+// 附件详情弹窗（点击消息里的附件 chip 时打开）
+const attachmentDetailVisible = ref(false)
+const attachmentDetailLoading = ref(false)
+const attachmentDetail = ref<API.AttachmentDetailVO | null>(null)
+
+const openAttachmentDetail = async (att: API.AttachmentVO) => {
+  // 实时发送的附件（本地 File 构造）没有后端 id，无法查详情；仅图片可本地展示
+  if (!att.id) {
+    if (att.fileType === 'image' && att.url) {
+      attachmentDetail.value = { ...att }
+      attachmentDetailVisible.value = true
+    }
+    return
+  }
+  attachmentDetailLoading.value = true
+  attachmentDetailVisible.value = true
+  attachmentDetail.value = null
+  try {
+    const res = await getAttachmentContent({ id: att.id })
+    if (res.data.code === 0 && res.data.data) {
+      attachmentDetail.value = res.data.data
+    } else {
+      message.error(res.data.message || '获取附件详情失败')
+      attachmentDetailVisible.value = false
+    }
+  } catch (error) {
+    console.error('获取附件详情失败：', error)
+    message.error('获取附件详情失败')
+    attachmentDetailVisible.value = false
+  } finally {
+    attachmentDetailLoading.value = false
+  }
+}
 
 // RAG 知识库开关（从主页传入的 useRag 参数，默认关闭）
 const useRag = ref(route.query.useRag === 'true')
@@ -561,32 +628,14 @@ const buildUserMessageContent = (messageText: string, files: File[] = []) => {
   return `${messageText}\n\n已附带${attachmentSummary}：\n${files.map((file) => `- ${file.name}`).join('\n')}`
 }
 
-const parseHistoryMessageContent = (rawMessage?: string) => {
-  if (!rawMessage) {
-    return ''
-  }
-
-  try {
-    const parsed = JSON.parse(rawMessage)
-    if (!Array.isArray(parsed)) {
-      return rawMessage
-    }
-
-    const items = parsed as HistoryMessageContentItem[]
-    const textParts = items
-      .map((item) => item.text?.trim())
-      .filter((text): text is string => Boolean(text))
-    const imageCount = items.filter((item) => typeof item.url === 'string' && item.url.length > 0).length
-
-    if (imageCount > 0) {
-      textParts.push(`已附带 ${imageCount} 张参考图片`)
-    }
-
-    return textParts.join('\n\n') || rawMessage
-  } catch {
-    return rawMessage
-  }
-}
+/** 把本地 File 转成与后端 AttachmentVO 同构的展示数据（仅用于实时发送后的界面展示） */
+const filesToAttachmentVOs = (files: File[]): API.AttachmentVO[] =>
+  files.map((file) => ({
+    fileName: file.name,
+    fileType: file.type.startsWith('image/') ? 'image' : 'text',
+    mimeType: file.type,
+    fileSize: file.size,
+  }))
 
 const handleSendMessage = async () => {
   if ((!userInput.value.trim() && uploadedFiles.value.length === 0) || isGenerating.value) {
@@ -615,6 +664,7 @@ const handleSendMessage = async () => {
   messages.value.push({
     type: 'user',
     content: buildUserMessageContent(nextMessage, filesToSend),
+    attachments: filesToSend.length > 0 ? filesToAttachmentVOs(filesToSend) : undefined,
   })
 
   if (selectedElementInfo.value) {
@@ -646,6 +696,7 @@ const sendInitialMessage = async (prompt: string, files: File[] = [], displayCon
   messages.value.push({
     type: 'user',
     content: displayContent || buildUserMessageContent(prompt, files),
+    attachments: files.length > 0 ? filesToAttachmentVOs(files) : undefined,
   })
 
   // 添加AI消息占位符
@@ -1079,7 +1130,7 @@ const refreshStreamingSnapshot = async () => {
     if (!lastAi) return
     const index = messages.value.map((m) => m.type).lastIndexOf('ai')
     if (index < 0) return
-    const content = parseHistoryMessageContent(lastAi.message) || ''
+    const content = lastAi.text || ''
     messages.value[index].content = content
     if (!content.includes(STREAMING_HINT)) {
       stopSnapshotPolling()
@@ -1109,7 +1160,8 @@ const loadInitialHistory = async (appIdStr: string) => {
           .filter((r) => r.messageType === 'user' || r.messageType === 'ai')
           .map((r) => ({
             type: r.messageType === 'ai' ? 'ai' : 'user',
-            content: parseHistoryMessageContent(r.message) || '',
+            content: r.text || '',
+            attachments: r.attachments,
             createTime: r.createTime,
           }))
         messages.value = historyMessages
@@ -1144,7 +1196,8 @@ const loadMoreHistory = async () => {
           .filter((r) => r.messageType === 'user' || r.messageType === 'ai')
           .map((r) => ({
             type: r.messageType === 'ai' ? 'ai' : 'user',
-            content: parseHistoryMessageContent(r.message) || '',
+            content: r.text || '',
+            attachments: r.attachments,
             createTime: r.createTime,
           }))
         messages.value = [...oldMessages.reverse(), ...messages.value]
@@ -1417,7 +1470,7 @@ const getInputPlaceholder = () => {
   if (selectedElementInfo.value) {
     return `正在编辑 ${selectedElementInfo.value.tagName.toLowerCase()} 元素，描述您想要的修改...`
   }
-  return `请描述你想生成的网站，也可以搭配图片或文本文件，单个文件不超过 ${CHAT_UPLOAD_MAX_SIZE_MB}MB`
+  return getChatUploadHint('请描述你想生成的网站，也可以搭配图片或文本文件')
 }
 
 // 具名函数才能在卸载时移除。写成内联匿名函数的话，
@@ -1653,6 +1706,71 @@ onUnmounted(() => {
 .user-message .message-content {
   background: linear-gradient(135deg, var(--ai-primary), var(--ai-primary-strong));
   color: #fff;
+}
+
+.user-message-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 70%;
+}
+
+.user-message-body .message-content {
+  max-width: 100%;
+}
+
+.message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.message-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 200px;
+  padding: 2px 8px;
+  border: 1px solid var(--ai-glass-border);
+  border-radius: 6px;
+  background: var(--ai-surface-soft);
+  font-size: 12px;
+  color: var(--ai-text);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-attachment-chip:hover {
+  border-color: var(--ai-primary);
+  color: var(--ai-primary);
+}
+
+.attachment-detail-image {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.attachment-detail-content {
+  margin: 0;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--ai-surface-soft);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.attachment-detail-empty {
+  margin: 0;
+  color: var(--ai-muted);
+  text-align: center;
 }
 
 .ai-message .message-content {
