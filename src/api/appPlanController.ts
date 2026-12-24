@@ -54,11 +54,16 @@ export interface AppPlanResult {
  * 用户点了半天发现还是同一套布局。
  */
 export async function generateAppPlan(
-  params: { initPrompt: string; excludeTitles?: string[]; files?: File[] },
+  params: { initPrompt: string; appId?: string | number; excludeTitles?: string[]; files?: File[] },
   options?: { [key: string]: any },
 ) {
   const formData = new FormData()
   formData.append('initPrompt', params.initPrompt)
+  // 换方案时传 appId：后端据此取回首条 user 消息的附件，让模型重新看到同一份参考图/文档。
+  // 首次创建方案时没有 appId，不传即可。
+  if (params.appId !== undefined && params.appId !== null && params.appId !== '') {
+    formData.append('appId', String(params.appId))
+  }
   ;(params.excludeTitles || []).forEach((t) => formData.append('excludeTitles', t))
   ;(params.files || []).forEach((f) => formData.append('files', f))
   return request<{ code: number; data: AppPlanResult; message?: string }>('/app/chat/plan', {

@@ -751,38 +751,62 @@ const extractPlanTitle = (raw?: string) => {
 }
 
 /**
- * 汇总「已经看过的方向」。
- * <p>
- * app.initPrompt 只保留最初那一次选择，所以还要扫一遍当前会话的消息。
- * 刷新页面后历史会重新从 DB 加载，扫描依然有效，不需要为此新增字段。
+ * 汇总「已经看过 / 已经采用过」的设计方向。
+ *
+ * 传标题 + 结构描述（布局、设计意图），而不是只传标题：
+ * 模型只拿到「卡片门户式」时不知道要避开的是哪种结构，很可能换个名字给出同一套布局。
+ * 结构描述直接取自消息里的方案后缀，格式和 onRegenPlanConfirm 拼给模型的一致。
+ *
+ * 来源三处：内存里刚选过的标题、app.initPrompt 里的首个方案、当前会话所有 user 消息。
+ * 刷新页面后内存清空，后两处仍能重建，不必新增字段。
  */
 const collectUsedPlanTitles = () => {
-  const titles = new Set<string>(usedPlanTitles.value)
+  // 用 Set 去重：同一个方向可能同时出现在 initPrompt 和历史消息里
+  const entries = new Set<string>(usedPlanTitles.value)
   const fromInitPrompt = extractPlanTitle(appInfo.value?.initPrompt)
   if (fromInitPrompt) {
-    titles.add(fromInitPrompt)
+    entries.add(fromInitPrompt)
   }
   for (const item of messages.value) {
     if (item.type !== 'user') {
       continue
     }
-    // 按分隔符切开，每段的第一个「（」或换行之前就是方案标题
+    // 【已选设计方案】标题（风格）\n布局：xxx\n设计意图：xxx
     for (const part of item.content.split('【已选设计方案】').slice(1)) {
-      const title = part.split(/[（(\n]/)[0].trim()
-      if (title) {
-        titles.add(title)
+      const entry = summarizePlanEntry(part)
+      if (entry) {
+        entries.add(entry)
       }
     }
-    // 换方案时界面上只显示「换个方案：xxx」，这条也要认
+    // 换方案时界面上只显示「换个方案：标题（风格）」，没有结构信息
     for (const part of item.content.split('换个方案：').slice(1)) {
       const title = part.split(/[（(\n]/)[0].trim()
       if (title) {
-        titles.add(title)
+        entries.add(title)
       }
     }
   }
   // 只带最近 8 个，太多会挤占 prompt 且让模型混乱
-  return Array.from(titles).slice(-8)
+  return Array.from(entries).filter(Boolean).slice(-8)
+}
+
+/**
+ * 把一段方案文本压缩成「标题（布局：xx；意图：xx）」。
+ * 提取不到布局/意图时退化为纯标题，后端仍可用。
+ */
+const summarizePlanEntry = (part: string) => {
+  // 标题到第一个（或换行为止；其余字段按行解析
+  const title = part.split(/[（(\n]/)[0].trim()
+  if (!title) {
+    return ''
+  }
+  const layout = part.match(/布局：([^\n]+)/)?.[1]?.trim()
+  const desc = part.match(/设计意图：([^\n]+)/)?.[1]?.trim()
+  const details = [
+    layout ? `布局：${layout}` : '',
+    desc ? `意图：${desc}` : '',
+  ].filter(Boolean).join('；')
+  return details ? `${title}（${details}）` : title
 }
 
 // 打开「换个方案」：先让 AI 给几个和现有方向不同的选择
@@ -800,6 +824,9 @@ const startChangePlan = async () => {
     const res = await generateAppPlan(
       {
         initPrompt: basePrompt,
+        // 带上 appId：后端据此取回首条 user 消息的附件（参考图 + 文档），
+        // 否则提示词里「根据我上传的文档和图片配色」就是悬空引用，模型看不到任何参考
+        appId: appId.value,
         excludeTitles: collectUsedPlanTitles(),
       },
       { signal: regenAbort.signal, timeout: PLAN_TIMEOUT_MS },
@@ -859,8 +886,17 @@ const onRegenPlanConfirm = ({ plan, custom }: { plan: AppPlanItem | null; custom
         message.error('清空代码失败，已取消换方案')
         return
       }
-      if (plan?.title && !usedPlanTitles.value.includes(plan.title)) {
-        usedPlanTitles.value = [...usedPlanTitles.value, plan.title]
+      if (plan?.title) {
+        // 存「标题（布局：xx；意图：xx）」而不是纯标题：下次换方案时模型需要知道
+        // 这个方向的结构是什么，才可能真正避开，而不是换个名字给同一套布局
+        const entry = summarizePlanEntry(`【已选设计方案】${plan.title}（${plan.style}）\n布局：${plan.layout}`)
+        const titleOnly = plan.title
+        const duplicated = usedPlanTitles.value.some(
+          (t) => t === titleOnly || t.startsWith(`${titleOnly}（`) || t === entry,
+        )
+        if (!duplicated) {
+          usedPlanTitles.value = [...usedPlanTitles.value, entry]
+        }
       }
       // 界面上只显示一句人话，实际发给模型的仍是完整 prompt
       const display = plan
