@@ -959,6 +959,9 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
             if (parsed.error) {
               isGenerating.value = false
               handleError(new Error(parsed.message || "业务错误"), aiMessageIndex)
+              // 业务错误同样是「后端已停止」，补拉一次已落库的检查点内容再收尾
+              await reloadCheckpointContent(aiMessageIndex)
+              stopSnapshotPolling()
               return
             }
             const content = parsed.d
@@ -1046,11 +1049,17 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
     }
     console.error('流式请求失败:', error)
     handleError(error, aiMessageIndex)
+    // 前端已渲染的可能比后端检查点少（断在两次 chunk 之间），补拉一次已落库内容
+    await reloadCheckpointContent(aiMessageIndex)
+    // 后端已停止推送，快照轮询继续跑没有意义，且会在错误文案上反复覆盖
+    stopSnapshotPolling()
   } finally {
     // 正常结束 / 报错 / 中断都会走到；组件被 keep-alive 淘汰后这段闭包仍会执行，
     // 不会在侧边栏留下"永远在生成"的僵尸项
     generationStore.finish(appId.value)
     stopAppNamePolling()
+    // 流已经结束（无论成败），快照轮询再跑只会用旧数据反复覆盖当前内容
+    stopSnapshotPolling()
   }
 }
 
@@ -1070,14 +1079,64 @@ const stopGeneration = async () => {
   isGenerating.value = false
 }
 
+/** 中断提示的固定开头，用于把它和正文区分开，便于后续拉取检查点时保留提示 */
+const ERROR_NOTICE_MARK = '\n\n> ⚠ 生成中断：'
+
 // 错误处理函数
+//
+// 关键：这里**追加**错误提示，而不是覆盖已生成的内容。
+// 后端在模型异常/连接断开时会把「已生成的部分」落库（JsonMessageStreamHandler 的
+// doOnError/doOnCancel），因此前端这段已渲染的代码是真实产物，不该被一行错误提示抹掉。
+// 覆盖掉会让用户误以为什么都没生成，且再也找不回来（除非手动刷新页面）。
+//
+// 注意：这个函数是同步的，不做 await；拉取检查点内容由调用方随后异步补做。
 const handleError = (error: unknown, aiMessageIndex: number) => {
   const msg = error instanceof Error ? error.message : '生成失败，请重试'
   console.error('生成代码失败：', msg)
-  messages.value[aiMessageIndex].content = '抱歉，' + msg
+
+  const current = messages.value[aiMessageIndex]?.content || ''
+  if (current) {
+    // 已有内容：保留并在末尾追加中断说明
+    messages.value[aiMessageIndex].content =
+      `${current}${ERROR_NOTICE_MARK}${msg}\n> 已生成的内容在上面，可刷新页面从断点继续。`
+  } else {
+    // 一个字都没生成出来（例如首包就失败），此时没有内容可保留
+    messages.value[aiMessageIndex].content = '抱歉，' + msg
+  }
   messages.value[aiMessageIndex].loading = false
   message.error(msg)
   isGenerating.value = false
+}
+
+/**
+ * 流中断后从后端拉一次已落库的检查点内容，覆盖到当前 AI 消息的正文部分。
+ *
+ * 后端每 1.5 秒把已生成文本写进 chat_history，且异常/取消时还会补一次落库，
+ * 因此这里能拿到的通常比前端本地已渲染的更多（前端可能正好在两次 chunk 之间断掉）。
+ * 比对长度前必须先剥离本地已追加的中断提示：否则「正文 + 提示」永远比服务端正文长，
+ * 结果就是永远不采用，补拉形同虚设。采用时把提示拼回去，保留"这次失败了"的感知。
+ * 拉取失败只记日志，不影响用户已看到的内容。
+ */
+const reloadCheckpointContent = async (aiMessageIndex: number) => {
+  const id = appId.value ? String(appId.value) : ''
+  if (!id) return
+  try {
+    const res = await listAppChatHistory({ appId: id as any, pageSize: 10 })
+    const records = res.data.data?.records
+    if (res.data.code !== 0 || !records || records.length === 0) return
+    const lastAi = [...records].reverse().find((r) => r.messageType === 'ai')
+    if (!lastAi) return
+    const serverText = lastAi.text || ''
+    const current = messages.value[aiMessageIndex]?.content || ''
+    const cutIndex = current.indexOf(ERROR_NOTICE_MARK)
+    const localBody = cutIndex >= 0 ? current.slice(0, cutIndex) : current
+    const notice = cutIndex >= 0 ? current.slice(cutIndex) : ''
+    if (serverText.length > localBody.length) {
+      messages.value[aiMessageIndex].content = serverText + notice
+    }
+  } catch (e) {
+    console.warn('拉取检查点内容失败：', e)
+  }
 }
 
 // 获取应用信息
