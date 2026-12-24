@@ -833,6 +833,34 @@ textarea::placeholder,
 .ant-modal-body {
   color: var(--ai-text) !important;
 }
+
+/*
+ * Modal.confirm / Modal.info 等命令式确认框的正文。
+ *
+ * antd 给这段内容用的是 .ant-modal-confirm-content，它自带 color: rgba(0,0,0,.88)，
+ * 而 .ant-modal-body 只覆盖了它自己的颜色，命令式弹窗在深色主题下就成了"深底 + 近黑字"。
+ * 必须单独覆盖，否则换方案、删除应用这些二次确认都看不见文字。
+ */
+.ant-modal-confirm .ant-modal-confirm-body > .ant-modal-confirm-content {
+  color: var(--ai-text) !important;
+}
+/* 命令式弹窗的标题同样不继承 .ant-modal-title，深色主题下也要单独指定 */
+.ant-modal-confirm .ant-modal-confirm-body > .ant-modal-confirm-title {
+  color: var(--ai-title) !important;
+}
+.ant-modal-confirm .ant-modal-confirm-btns .ant-btn,
+.ant-modal-confirm .ant-modal-confirm-btns .ant-btn span {
+  /* 按钮文字用主题前景色，避免深色主题下默认黑字与深底混在一起 */
+  color: var(--ai-title) !important;
+}
+.ant-modal-confirm .ant-modal-confirm-btns .ant-btn-primary,
+.ant-modal-confirm .ant-modal-confirm-btns .ant-btn-primary span {
+  color: var(--ai-on-primary) !important;
+}
+.ant-modal-confirm .ant-modal-confirm-btns .ant-btn-dangerous,
+.ant-modal-confirm .ant-modal-confirm-btns .ant-btn-dangerous span {
+  color: #fff !important;
+}
 .ant-modal-footer {
   border-top-color: var(--ai-border-soft) !important;
 }
