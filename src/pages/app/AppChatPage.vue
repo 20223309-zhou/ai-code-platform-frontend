@@ -922,6 +922,9 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
     const decoder = new TextDecoder()
     let fullContent = ''
     let buffer = ''
+    // 模型侧失败原因：后端发 error 帧时记录，流正常结束后据此给出准确文案。
+    // 与 catch 里的 network error 区分——后者说明连接断了，原因不可知。
+    let modelErrorReason = ''
 
     while (true) {
       const { done, value } = await reader.read()
@@ -985,6 +988,12 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
                   }
                   messages.value[aiMessageIndex].thinking += inner.data || ''
                   messages.value[aiMessageIndex].loading = false
+                } else if (inner.type === 'error') {
+                  // 模型侧失败帧：说明连接是好的，是模型（限流/超时/上游 5xx）失败。
+                  // 与服务端 promise 的 "network error" 区分开，文案才能准确。
+                  modelErrorReason = inner.data || '模型服务暂时不可用'
+                  isGenerating.value = false
+                  messages.value[aiMessageIndex].loading = false
                 } else if (inner.type === 'ai_response' || inner.type === 'tool_request' || inner.type === 'tool_executed') {
                   // AI 回答内容
                   fullContent += inner.data || ''
@@ -1034,6 +1043,12 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
     if (!streamCompleted) {
       streamCompleted = true
       isGenerating.value = false
+      if (modelErrorReason) {
+        // 收到过 error 帧：连接是好的，失败发生在模型侧，用后端给的原因
+        handleModelError(modelErrorReason, aiMessageIndex)
+        await reloadCheckpointContent(aiMessageIndex)
+        stopSnapshotPolling()
+      }
       setTimeout(async () => {
         await fetchAppInfo()
         updatePreview()
@@ -1108,12 +1123,41 @@ const handleError = (error: unknown, aiMessageIndex: number) => {
   isGenerating.value = false
 }
 
+/** 模型侧失败提示的固定开头，与网络中断提示区分开 */
+const MODEL_ERROR_MARK = '\n\n> ⚠ 模型调用失败：'
+
+/**
+ * 后端落库时自己追加的收尾标记（见 JsonMessageStreamHandler 的 INTERRUPT_MARKER /
+ * ERROR_MARKER）。服务端文本里已带这些标记时，它就是权威版本，直接采用，
+ * 不再额外拼接前端的提示，避免出现两条重复的失败说明。
+ */
+const SERVER_MARKERS = ['\n\n> ⏹ 本次生成已中断。', '\n\n> ⚠ 本次生成失败：']
+
+/**
+ * 模型侧失败（连接正常，收到后端 error 帧）。
+ *
+ * 与 handleError 分开是因为文案要不同：这里能确定原因（限流/超时/鉴权），
+ * 而 handleError 处理的是网络断开，原因不可知。
+ */
+const handleModelError = (reason: string, aiMessageIndex: number) => {
+  const current = messages.value[aiMessageIndex]?.content || ''
+  if (current) {
+    messages.value[aiMessageIndex].content =
+      `${current}${MODEL_ERROR_MARK}${reason}\n> 已生成的内容在上面，可稍后重试或刷新页面继续。`
+  } else {
+    messages.value[aiMessageIndex].content = `抱歉，${reason}`
+  }
+  messages.value[aiMessageIndex].loading = false
+  message.error(reason)
+  isGenerating.value = false
+}
+
 /**
  * 流中断后从后端拉一次已落库的检查点内容，覆盖到当前 AI 消息的正文部分。
  *
  * 后端每 1.5 秒把已生成文本写进 chat_history，且异常/取消时还会补一次落库，
  * 因此这里能拿到的通常比前端本地已渲染的更多（前端可能正好在两次 chunk 之间断掉）。
- * 比对长度前必须先剥离本地已追加的中断提示：否则「正文 + 提示」永远比服务端正文长，
+ * 比对长度前必须先剥离本地已追加的中断/失败提示：否则「正文 + 提示」永远比服务端正文长，
  * 结果就是永远不采用，补拉形同虚设。采用时把提示拼回去，保留"这次失败了"的感知。
  * 拉取失败只记日志，不影响用户已看到的内容。
  */
@@ -1128,7 +1172,16 @@ const reloadCheckpointContent = async (aiMessageIndex: number) => {
     if (!lastAi) return
     const serverText = lastAi.text || ''
     const current = messages.value[aiMessageIndex]?.content || ''
-    const cutIndex = current.indexOf(ERROR_NOTICE_MARK)
+    // 服务端已带收尾标记 → 它是权威版本，直接采用（省去拼提示）
+    if (SERVER_MARKERS.some((marker) => serverText.includes(marker))) {
+      messages.value[aiMessageIndex].content = serverText
+      return
+    }
+    // 本地内容可能已经拼接了中断/失败提示，比对长度时要切掉
+    const cutIndex = Math.max(
+      current.indexOf(ERROR_NOTICE_MARK),
+      current.indexOf(MODEL_ERROR_MARK),
+    )
     const localBody = cutIndex >= 0 ? current.slice(0, cutIndex) : current
     const notice = cutIndex >= 0 ? current.slice(cutIndex) : ''
     if (serverText.length > localBody.length) {
