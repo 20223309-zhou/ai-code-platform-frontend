@@ -1511,17 +1511,36 @@ onMounted(() => {
 })
 
 // 应用名是"创建后异步生成"的（后端虚拟线程调模型取名再回填），前端不会收到通知。
-// 生成期间轻量轮询一次应用信息，把侧边栏"正在生成"里显示的首句占位名换成正式名称。
+// 生成期间短暂轮询，把侧边栏"正在生成"里显示的首句占位名换成正式名称。
+//
+// 必须自停：原来只在流结束后 stop，一旦流没收尾（异常分支 / 实例被 keep-alive 驱逐），
+// 5 秒一次的 getAppVoById 会永久跑下去，每次渲染都刷一遍应用详情接口。
+// 另外轮询只关心名字：名字一旦与占位名不同（说明已经回填），或超过最大轮询时长，立刻停。
 let appNameTimer: ReturnType<typeof setInterval> | null = null
+let appNamePollStartAt = 0
+/** 开始轮询时的应用名（首句占位名）；名字变了说明异步取名已回填，可以停轮询 */
+let appNameAtPollStart = ''
+/** 取名通常 1~3 秒，留 60 秒余量足够；超过仍没回来就不再打扰后端 */
+const APP_NAME_POLL_MAX_MS = 60_000
 
 const refreshAppNameQuietly = async () => {
   const id = appId.value ? String(appId.value) : ''
   if (!id) return
+  // 超时自停：避免异常路径下定时器无人回收
+  if (Date.now() - appNamePollStartAt > APP_NAME_POLL_MAX_MS) {
+    stopAppNamePolling()
+    return
+  }
   try {
     const res = await getAppVoById({ id })
     if (res.data.code === 0 && res.data.data) {
-      // 只换 appInfo，appName 的 watch 会顺手把 store 里的名字也更新掉
-      appInfo.value = res.data.data
+      const name = res.data.data.appName
+      // 只更新名称相关字段，避免整对象替换触发下游 computed / 弹窗重渲染
+      appInfo.value = { ...appInfo.value, ...res.data.data }
+      // 名字已经不再是占位名，说明回填完成，无需继续轮询
+      if (name && name !== appNameAtPollStart) {
+        stopAppNamePolling()
+      }
     }
   } catch {
     /* 轮询失败不打扰用户 */
@@ -1537,8 +1556,12 @@ const stopAppNamePolling = () => {
 
 const startAppNamePolling = () => {
   stopAppNamePolling()
-  // 取名通常 1~3 秒完成，先补一次，之后每 5 秒兜底
-  setTimeout(refreshAppNameQuietly, 3000)
+  appNamePollStartAt = Date.now()
+  appNameAtPollStart = appInfo.value?.appName || ''
+  // 取名通常 1~3 秒完成，先补一次，之后每 5 秒兜底。
+  // 注意这里不单独 setTimeout：否则停止轮询时那个延时任务仍会跑一次，
+  // 变成"点了停止后还偷偷发一次 getAppVoById"。首次探测交给首次 interval 之前的立即调用。
+  void refreshAppNameQuietly()
   appNameTimer = setInterval(refreshAppNameQuietly, 5000)
 }
 
