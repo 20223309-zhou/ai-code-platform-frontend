@@ -73,6 +73,14 @@
           <span class="chat-header-sub" v-if="appInfo?.codeGenType">
             {{ formatCodeGenType(appInfo.codeGenType) }} · 自然语言驱动
           </span>
+          <button
+            v-if="hasThinkingBlocks"
+            type="button"
+            class="thinking-all-toggle"
+            @click="allThinkingExpanded = !allThinkingExpanded"
+          >
+            {{ allThinkingExpanded ? '收起全部思考' : '展开全部思考' }}
+          </button>
         </div>
         <!-- 消息区域 -->
         <div class="messages-container" ref="messagesContainer" @scroll="onMessagesScroll">
@@ -107,18 +115,23 @@
                 <a-avatar :src="aiAvatar" class="ai-avatar-chip" />
               </div>
               <div class="message-content">
-                <div v-if="message.thinking" class="thinking-bubble">
-                  <div class="thinking-header" @click="message.thinkingExpanded = !message.thinkingExpanded">
+                <template v-if="message.blocks?.length">
+                <template v-for="(block, bIdx) in message.blocks" :key="bIdx">
+                <div v-if="block.type === 'thinking'" class="thinking-bubble">
+                  <div class="thinking-header" @click="toggleThinkingBlock(message, block)">
                     <svg t="1778761273516" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="5798" width="16" height="16"><path d="M592.8448 426.5984l47.104-47.104c8.7552 8.8576 17.408 17.7152 25.7536 26.624l-48.2816 45.7216a1274.88 1274.88 0 0 0-24.576-25.2416zM847.36 857.7024c-25.1904 25.2416-60.5696 31.232-95.232 28.0064-34.8672-3.2768-74.24-16.384-115.2-36.0448-82.2272-39.5776-177.6128-109.4144-267.7248-199.5264a1370.0096 1370.0096 0 0 1-16.2304-16.5376l24.0128-23.0912 23.8592-23.1424c5.12 5.2736 10.24 10.4448 15.4624 15.6672 86.272 86.272 175.616 151.0912 249.4464 186.624 37.0688 17.8688 68.5056 27.4944 92.672 29.7984 24.3712 2.304 36.2496-3.2256 41.8816-8.8576 7.168-7.168 13.824-24.832 5.4784-62.4128-7.9872-35.9936-28.3136-81.92-60.4672-133.4272l56.4224-35.2768c34.4064 55.04 58.7776 108.1344 69.0176 154.2144 9.9328 44.544 8.4992 92.16-23.3472 124.0064zM208.8448 219.0336c-7.5264 7.5264-14.336 26.5728-4.4544 66.9696 9.472 38.5536 32.256 87.5008 67.7376 141.9264l-27.904 18.1248-27.8528 18.176C178.688 406.3744 151.6544 350.3104 139.776 301.824c-11.4688-46.592-11.1104-96.7168 22.016-129.8432 25.2416-25.2416 60.6208-31.232 95.232-28.0064 34.9184 3.2768 74.3424 16.384 115.2512 36.0448 82.2272 39.5776 177.5104 109.4144 267.6224 199.5264l-47.104 47.104c-86.2208-86.272-175.5648-151.04-249.344-186.624-37.12-17.8176-68.5568-27.4944-92.672-29.7984-24.4224-2.304-36.352 3.1744-41.9328 8.8064z" p-id="5799" fill="#cdcdcd"></path><path d="M416.3584 426.5984l-47.104-47.104c8.8576-8.8064 17.7152-17.408 26.624-25.8048l45.7728 48.3328c-8.448 7.9872-16.896 16.2304-25.2928 24.576zM847.5648 172.032c25.2416 25.1904 31.232 60.5696 28.0064 95.232-3.328 34.8672-16.384 74.24-36.096 115.2-39.5776 82.2272-109.4144 177.6128-199.5264 267.7248-5.4784 5.4784-10.9568 10.9056-16.4864 16.2304l-23.1424-24.0128-23.0912-23.8592 15.6672-15.4624c86.2208-86.272 151.04-175.616 186.624-249.4464 17.8176-37.0688 27.4944-68.4544 29.7984-92.672 2.2528-24.3712-3.2256-36.2496-8.8576-41.8816-7.168-7.168-24.8832-13.824-62.4128-5.4784-35.9936 7.9872-81.92 28.3136-133.4784 60.4672l-35.2256-56.4224c54.9888-34.4064 108.0832-58.7776 154.2144-69.0176 44.544-9.9328 92.16-8.4992 124.0064 23.3472z" p-id="5800" fill="#cdcdcd"></path><path d="M208.8448 810.5984c7.5264 7.5264 26.5728 14.336 66.9696 4.4544 38.5536-9.4208 87.5008-32.256 141.9264-67.7376l18.1248 27.904 18.176 27.8528c-57.856 37.7344-113.92 64.7168-162.4064 76.6464-46.592 11.4176-96.7168 11.1104-129.8432-22.016-25.2416-25.2416-31.2832-60.672-28.0064-95.232 3.2768-34.9696 16.384-74.3424 36.0448-115.3024 39.5776-82.176 109.4144-177.5104 199.5264-267.6224l47.0528 47.104c-86.272 86.2208-151.04 175.616-186.5728 249.3952-17.8176 37.0688-27.5456 68.5056-29.7984 92.672-2.304 24.3712 3.1744 36.3008 8.8064 41.8816zM554.0864 554.752A60.928 60.928 0 1 1 467.968 468.5312a60.928 60.928 0 0 1 86.1696 86.2208z" p-id="5801" fill="#cdcdcd"></path><path d="M522.1888 522.752a15.8208 15.8208 0 1 0-22.3744 0l-31.9488 32-4.096-4.608a60.928 60.928 0 1 1 90.368 4.608l-4.6592 4.1984a60.9792 60.9792 0 0 1-81.6128-4.1984l31.9488-31.9488c6.144 6.144 16.1792 6.144 22.3744 0z" p-id="5802" fill="#cdcdcd"></path></svg>
                     <span>深度思考</span>
                     <span v-if="message.loading && !message.content" class="thinking-hint">思考中…</span>
-                    <span class="thinking-toggle">{{ message.thinkingExpanded ? '收起 ▲' : '展开 ▼' }}</span>
+                    <span class="thinking-toggle">{{ block.expanded || allThinkingExpanded ? '收起 ▲' : '展开 ▼' }}</span>
                   </div>
-                  <div v-if="message.thinkingExpanded" class="thinking-body">
-                    <MarkdownRenderer :content="message.thinking" />
+                  <div v-if="block.expanded || allThinkingExpanded" class="thinking-body">
+                    <MarkdownRenderer :content="block.text" />
                   </div>
                 </div>
-                <MarkdownRenderer v-if="message.content" :content="message.content" :streaming="message.loading" />
+                <MarkdownRenderer v-else-if="block.text" :content="block.text" :streaming="message.loading" />
+                </template>
+                </template>
+                <MarkdownRenderer v-if="!message.blocks?.length && message.content" :content="message.content" :streaming="message.loading" />
                 <div v-if="message.loading" class="loading-indicator">
                   <a-spin size="small" />
                   <span>AI 正在思考...</span>
@@ -464,18 +477,73 @@ const appInfo = ref<API.AppVO>()
 const appId = ref<any>()
 
 // 对话相关
+interface MessageBlock {
+  type: 'thinking' | 'content'
+  text: string
+  /** 单段思考的展开状态；全局 allThinkingExpanded 打开时优先展示 */
+  expanded?: boolean
+}
+
 interface Message {
   type: 'user' | 'ai'
   content: string
   /** 用户消息挂载的附件（历史来自后端 attachments；实时发送由本地文件构造） */
   attachments?: API.AttachmentVO[]
   loading?: boolean
-  thinking?: string
-  thinkingExpanded?: boolean
+  /** AI 回复的有序展示分段（思考按轮次紧邻对应正文/工具动作） */
+  blocks?: MessageBlock[]
   createTime?: string
 }
 
 const messages = ref<Message[]>([])
+/** 全局展开/收起所有深度思考段；单段也可独立点击切换 */
+const allThinkingExpanded = ref(false)
+const hasThinkingBlocks = computed(() =>
+  messages.value.some((m) => m.blocks?.some((b) => b.type === 'thinking')),
+)
+
+/**
+ * 雪花 id 是 18 位十进制正整数，超出 JS 安全整数范围，不能转 Number 比较；
+ * 等长时字典序即数值序。
+ */
+const isAfterId = (id?: string | number, base?: string | number | null): boolean => {
+  if (id == null || base == null) return false
+  const a = String(id)
+  const b = String(base)
+  return a.length > b.length || (a.length === b.length && a > b)
+}
+
+const toMessageBlocks = (blocks?: API.ChatHistoryBlockVO[]): MessageBlock[] | undefined =>
+  blocks?.length
+    ? blocks.map((b) => ({
+        type: b.type === 'thinking' ? 'thinking' : 'content',
+        text: b.text || '',
+      }))
+    : undefined
+
+const appendMessageBlock = (message: Message, type: MessageBlock['type'], text: string) => {
+  if (!text) return
+  if (!message.blocks) message.blocks = []
+  const last = message.blocks[message.blocks.length - 1]
+  if (last && last.type === type) {
+    last.text += text
+  } else {
+    message.blocks.push({ type, text })
+  }
+}
+
+const toggleThinkingBlock = (message: Message, block: MessageBlock) => {
+  // 全局展开时点击单段，先收起全局再单独控制该段，避免点了没反应
+  if (allThinkingExpanded.value) {
+    allThinkingExpanded.value = false
+    for (const m of messages.value) {
+      for (const b of m.blocks ?? []) {
+        if (b.type === 'thinking') b.expanded = true
+      }
+    }
+  }
+  block.expanded = !block.expanded
+}
 const userInput = ref('')
 const isGenerating = ref(false)
 const messagesContainer = ref<HTMLElement>()
@@ -681,8 +749,8 @@ const handleSendMessage = async () => {
     type: 'ai',
     content: '',
     loading: true,
-    // 深度思考默认为收起状态，用户想看点「展开」
-    thinkingExpanded: false,
+    // 深度思考分段默认收起，用户想看点「展开」
+    blocks: [],
   })
 
   await nextTick()
@@ -718,8 +786,8 @@ const sendInitialMessage = async (
     type: 'ai',
     content: '',
     loading: true,
-    // 深度思考默认为收起状态，用户想看点「展开」
-    thinkingExpanded: false,
+    // 深度思考分段默认收起，用户想看点「展开」
+    blocks: [],
   })
 
   await nextTick()
@@ -874,15 +942,18 @@ const onRegenPlanConfirm = ({ plan, custom }: { plan: AppPlanItem | null; custom
   Modal.confirm({
     title: '确认换个方案重做？',
     content:
-      '会清空这个应用当前已生成的代码文件，然后按新方案重新生成。已部署的线上版本不受影响，需要重新部署才会更新。',
+      '会清空这个应用当前已生成的代码文件和历史对话（保留最初的需求描述与首轮参考附件），然后按新方案重新生成。已部署的线上版本不受影响，需要重新部署才会更新。',
     okText: '清空并重新生成',
     okType: 'danger',
     cancelText: '再想想',
     onOk: async () => {
       try {
         await restartGeneration(appId.value)
+        // 后端已清空历史对话，前端同步清掉旧气泡，避免旧方案的正文与失败标记残留
+        messages.value = []
+        stopSnapshotPolling()
       } catch (error) {
-        console.error('清空生成目录失败：', error)
+        console.error('清空换方案资源失败：', error)
         message.error('清空代码失败，已取消换方案')
         return
       }
@@ -934,6 +1005,19 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
     startAppNamePolling()
   }
 
+  // 记录本轮开始前的最新消息 id：补拉检查点时只认 id 大于它的 AI 消息，
+  // 避免流建立前就失败、本轮没写出 AI 行时误把上一轮的旧内容覆盖到本轮气泡上。
+  let roundBaseId: string | null = null
+  if (appId.value) {
+    try {
+      const baseRes = await listAppChatHistory({ appId: appId.value as any, pageSize: 1 })
+      if (baseRes.data.code === 0) {
+        const newest = baseRes.data.data?.records?.[0]
+        if (newest?.id != null) roundBaseId = String(newest.id)
+      }
+    } catch { /* 取不到基准 id 时补拉将不覆盖，安全优先 */ }
+  }
+
   abortController.value = new AbortController()
 
   try {
@@ -961,6 +1045,16 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
     // 模型侧失败原因：后端发 error 帧时记录，流正常结束后据此给出准确文案。
     // 与 catch 里的 network error 区分——后者说明连接断了，原因不可知。
     let modelErrorReason = ''
+    // 正文与展示分段同步追加：content 仍是纯展示正文，供检查点比对/目录/错误提示复用
+    const appendContent = (text: string) => {
+      if (!text) return
+      fullContent += text
+      const msg = messages.value[aiMessageIndex]
+      msg.content = fullContent
+      appendMessageBlock(msg, 'content', text)
+      msg.loading = false
+      autoScrollIfNearBottom()
+    }
 
     while (true) {
       const { done, value } = await reader.read()
@@ -999,7 +1093,7 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
               isGenerating.value = false
               handleError(new Error(parsed.message || "业务错误"), aiMessageIndex)
               // 业务错误同样是「后端已停止」，补拉一次已落库的检查点内容再收尾
-              await reloadCheckpointContent(aiMessageIndex)
+              await reloadCheckpointContent(aiMessageIndex, roundBaseId)
               stopSnapshotPolling()
               return
             }
@@ -1013,16 +1107,10 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
                 // 当 content 是纯数字/字符串时，JSON.parse 会得到基本类型而非对象
                 // 此时 inner.type 为 undefined，需要回退到纯文本拼接
                 if (typeof inner !== 'object' || inner === null) {
-                  fullContent += content
-                  messages.value[aiMessageIndex].content = fullContent
-                  messages.value[aiMessageIndex].loading = false
-                  autoScrollIfNearBottom()
+                  appendContent(content)
                 } else if (inner.type === 'thinking') {
-                  // 推理过程：单独累积，不混入回答内容
-                  if (!messages.value[aiMessageIndex].thinking) {
-                    messages.value[aiMessageIndex].thinking = ''
-                  }
-                  messages.value[aiMessageIndex].thinking += inner.data || ''
+                  // 推理过程：按到达顺序开新段，不混入回答正文
+                  appendMessageBlock(messages.value[aiMessageIndex], 'thinking', inner.data || '')
                   messages.value[aiMessageIndex].loading = false
                 } else if (inner.type === 'error') {
                   // 模型侧失败帧：说明连接是好的，是模型（限流/超时/上游 5xx）失败。
@@ -1031,18 +1119,11 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
                   isGenerating.value = false
                   messages.value[aiMessageIndex].loading = false
                 } else if (inner.type === 'ai_response' || inner.type === 'tool_request' || inner.type === 'tool_executed') {
-                  // AI 回答内容
-                  fullContent += inner.data || ''
-                  messages.value[aiMessageIndex].content = fullContent
-                  messages.value[aiMessageIndex].loading = false
-                  autoScrollIfNearBottom()
+                  appendContent(inner.data || '')
                 }
               } catch {
                 // HTML/MULTI_FILE 类型：直接拼接纯文本
-                fullContent += content
-                messages.value[aiMessageIndex].content = fullContent
-                messages.value[aiMessageIndex].loading = false
-                  autoScrollIfNearBottom()
+                appendContent(content)
               }
             }
           } catch {
@@ -1082,7 +1163,7 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
       if (modelErrorReason) {
         // 收到过 error 帧：连接是好的，失败发生在模型侧，用后端给的原因
         handleModelError(modelErrorReason, aiMessageIndex)
-        await reloadCheckpointContent(aiMessageIndex)
+        await reloadCheckpointContent(aiMessageIndex, roundBaseId)
         stopSnapshotPolling()
       }
       setTimeout(async () => {
@@ -1101,7 +1182,7 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
     console.error('流式请求失败:', error)
     handleError(error, aiMessageIndex)
     // 前端已渲染的可能比后端检查点少（断在两次 chunk 之间），补拉一次已落库内容
-    await reloadCheckpointContent(aiMessageIndex)
+    await reloadCheckpointContent(aiMessageIndex, roundBaseId)
     // 后端已停止推送，快照轮询继续跑没有意义，且会在错误文案上反复覆盖
     stopSnapshotPolling()
   } finally {
@@ -1148,8 +1229,9 @@ const handleError = (error: unknown, aiMessageIndex: number) => {
   const current = messages.value[aiMessageIndex]?.content || ''
   if (current) {
     // 已有内容：保留并在末尾追加中断说明
-    messages.value[aiMessageIndex].content =
-      `${current}${ERROR_NOTICE_MARK}${msg}\n> 已生成的内容在上面，可刷新页面从断点继续。`
+    const notice = `${ERROR_NOTICE_MARK}${msg}\n> 已生成的内容在上面，可刷新页面从断点继续。`
+    messages.value[aiMessageIndex].content = `${current}${notice}`
+    appendMessageBlock(messages.value[aiMessageIndex], 'content', notice)
   } else {
     // 一个字都没生成出来（例如首包就失败），此时没有内容可保留
     messages.value[aiMessageIndex].content = '抱歉，' + msg
@@ -1178,8 +1260,9 @@ const SERVER_MARKERS = ['\n\n> ⏹ 本次生成已中断。', '\n\n> ⚠ 本次�
 const handleModelError = (reason: string, aiMessageIndex: number) => {
   const current = messages.value[aiMessageIndex]?.content || ''
   if (current) {
-    messages.value[aiMessageIndex].content =
-      `${current}${MODEL_ERROR_MARK}${reason}\n> 已生成的内容在上面，可稍后重试或刷新页面继续。`
+    const notice = `${MODEL_ERROR_MARK}${reason}\n> 已生成的内容在上面，可稍后重试或刷新页面继续。`
+    messages.value[aiMessageIndex].content = `${current}${notice}`
+    appendMessageBlock(messages.value[aiMessageIndex], 'content', notice)
   } else {
     messages.value[aiMessageIndex].content = `抱歉，${reason}`
   }
@@ -1197,20 +1280,30 @@ const handleModelError = (reason: string, aiMessageIndex: number) => {
  * 结果就是永远不采用，补拉形同虚设。采用时把提示拼回去，保留"这次失败了"的感知。
  * 拉取失败只记日志，不影响用户已看到的内容。
  */
-const reloadCheckpointContent = async (aiMessageIndex: number) => {
+const reloadCheckpointContent = async (aiMessageIndex: number, roundBaseId: string | null = null) => {
   const id = appId.value ? String(appId.value) : ''
-  if (!id) return
+  // 没有本轮基准 id 时宁可不覆盖，避免把上一轮内容拉回本轮气泡
+  if (!id || roundBaseId == null) return
   try {
     const res = await listAppChatHistory({ appId: id as any, pageSize: 10 })
     const records = res.data.data?.records
     if (res.data.code !== 0 || !records || records.length === 0) return
-    const lastAi = [...records].reverse().find((r) => r.messageType === 'ai')
+    // 只认本轮开始后写入的 AI 消息：流建立前失败时本轮可能没有 AI 行，
+    // 此时绝不采用上一轮的记录（否则会把旧正文与旧失败标记整段覆盖过来）
+    const lastAi = [...records].reverse().find(
+      (r) => r.messageType === 'ai' && isAfterId(r.id, roundBaseId),
+    )
     if (!lastAi) return
+    const msg = messages.value[aiMessageIndex]
+    if (!msg) return
     const serverText = lastAi.text || ''
-    const current = messages.value[aiMessageIndex]?.content || ''
-    // 服务端已带收尾标记 → 它是权威版本，直接采用（省去拼提示）
+    const serverBlocks = toMessageBlocks(lastAi.blocks)
+    const current = msg.content || ''
+    // 服务端已带收尾标记 → 它是权威版本（含分段），直接采用（省去拼提示）
     if (SERVER_MARKERS.some((marker) => serverText.includes(marker))) {
-      messages.value[aiMessageIndex].content = serverText
+      msg.content = serverText
+      if (serverBlocks) msg.blocks = serverBlocks
+      else delete msg.blocks
       return
     }
     // 本地内容可能已经拼接了中断/失败提示，比对长度时要切掉
@@ -1221,7 +1314,12 @@ const reloadCheckpointContent = async (aiMessageIndex: number) => {
     const localBody = cutIndex >= 0 ? current.slice(0, cutIndex) : current
     const notice = cutIndex >= 0 ? current.slice(cutIndex) : ''
     if (serverText.length > localBody.length) {
-      messages.value[aiMessageIndex].content = serverText + notice
+      msg.content = serverText + notice
+      if (serverBlocks) {
+        msg.blocks = notice
+          ? [...serverBlocks, { type: 'content', text: notice }]
+          : serverBlocks
+      }
     }
   } catch (e) {
     console.warn('拉取检查点内容失败：', e)
@@ -1293,7 +1391,10 @@ const refreshStreamingSnapshot = async () => {
     const index = messages.value.map((m) => m.type).lastIndexOf('ai')
     if (index < 0) return
     const content = lastAi.text || ''
+    const blocks = toMessageBlocks(lastAi.blocks)
     messages.value[index].content = content
+    if (blocks) messages.value[index].blocks = blocks
+    else delete messages.value[index].blocks
     if (!content.includes(STREAMING_HINT)) {
       stopSnapshotPolling()
     }
@@ -1323,6 +1424,7 @@ const loadInitialHistory = async (appIdStr: string) => {
           .map((r) => ({
             type: r.messageType === 'ai' ? 'ai' : 'user',
             content: r.text || '',
+            blocks: toMessageBlocks(r.blocks),
             attachments: r.attachments,
             createTime: r.createTime,
           }))
@@ -1359,6 +1461,7 @@ const loadMoreHistory = async () => {
           .map((r) => ({
             type: r.messageType === 'ai' ? 'ai' : 'user',
             content: r.text || '',
+            blocks: toMessageBlocks(r.blocks),
             attachments: r.attachments,
             createTime: r.createTime,
           }))
@@ -1835,6 +1938,24 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--ai-muted);
   margin-left: 4px;
+}
+
+.thinking-all-toggle {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--ai-border-soft);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ai-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+
+.thinking-all-toggle:hover {
+  background: var(--ai-surface-hover, rgba(255, 184, 0, 0.06));
+  color: var(--ai-text);
 }
 
 .messages-container {

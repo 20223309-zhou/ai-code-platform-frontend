@@ -156,9 +156,17 @@ declare namespace API {
     userId?: IdType
     messageType?: string
     text?: string
+    /** AI 回复的有序展示分段；旧数据或没有思考过程时为 undefined */
+    blocks?: ChatHistoryBlockVO[]
     attachments?: AttachmentVO[]
     createTime?: string
     updateTime?: string
+  }
+
+  /** AI 展示分段：thinking（深度思考）或 content（正文/工具展示） */
+  type ChatHistoryBlockVO = {
+    type?: string
+    text?: string
   }
 
   /** 附件元数据（列表场景不吐正文，content 恒为 null） */
