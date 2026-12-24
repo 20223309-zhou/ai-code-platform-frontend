@@ -5,7 +5,7 @@ import axios from 'axios'
 import { message, Modal } from 'ant-design-vue'
 import { useLoginUserStore } from '@/stores/loginUser'
 import { addApp, listMyAppVoByPage } from '@/api/appController'
-import { generateAppPlan, type AppPlanItem } from '@/api/appPlanController'
+import { generateAppPlan, type AppPlanItem, type AppPlanImage } from '@/api/appPlanController'
 import PlanChoiceModal from '@/components/PlanChoiceModal.vue'
 import PlanProgressBar from '@/components/PlanProgressBar.vue'
 import { PLAN_STAGES, PLAN_TIMEOUT_MS, useStageProgress } from '@/utils/useStageProgress'
@@ -19,7 +19,7 @@ import {
   summarizeUploadedFiles,
 } from '@/utils/chatUploads'
 import { collectPastedImageFiles } from '@/utils/clipboardUploads'
-import { setPendingAppAttachments } from '@/utils/pendingAppAttachments'
+import { setPendingAppAttachments, setPendingAppImageUrls } from '@/utils/pendingAppAttachments'
 import { CloudUploadOutlined, CloseOutlined } from '@ant-design/icons-vue'
 import { CodeGenTypeEnum, CODE_GEN_TYPE_CREATE_OPTIONS } from '@/utils/codeGenTypes'
 import { loadModelOptions, pickDefaultModelName } from '@/utils/aiModels'
@@ -44,6 +44,8 @@ let planAbort: AbortController | null = null
 const cancelPlan = () => planAbort?.abort()
 const planOptions = ref<AppPlanItem[]>([])
 const pendingPrompt = ref('')
+/** 方案阶段已上传的参考图（生成阶段复用 URL，表单里不再重传这张图） */
+const pendingPlanImages = ref<AppPlanImage[]>([])
 const useRag = ref(false)
 const activeTemplate = ref('')
 // 生成类型（创建时指定，创建后不可更改）：默认“智能选择”，由 AI 自动路由
@@ -190,11 +192,13 @@ const createApp = async () => {
   planAbort = new AbortController()
   try {
     const res = await generateAppPlan(
-      { initPrompt: prompt },
+      { initPrompt: prompt, files: uploadedFiles.value },
       // 45s 还没出方案就放弃，让用户至少能先拿到页面；默认 60s 等太久
       { signal: planAbort.signal, timeout: PLAN_TIMEOUT_MS },
     )
     const data = res.data?.data
+    // 记录方案阶段已上传的参考图，生成阶段复用 URL（无论走方案选择还是直接生成都要带上）
+    pendingPlanImages.value = Array.isArray(data?.images) ? data.images : []
     if (res.data?.code === 0) {
       // 描述与前端页面无关：给一次确认，而不是硬弹几个网页方案
       if (data?.irrelevant) {
@@ -253,7 +257,16 @@ const doCreateApp = async (finalPrompt: string) => {
         }
       })
       const appId = String(res.data.data)
-      setPendingAppAttachments(appId, uploadedFiles.value)
+      // 方案阶段上传的图片已进 COS，生成阶段复用 URL，不再随 files 重传这批图片；
+      // 同名的图片文件从待传列表中剔除，文本附件照常上传。
+      const reusedImageUrls = pendingPlanImages.value.map((img) => img.url).filter(Boolean) as string[]
+      setPendingAppImageUrls(appId, reusedImageUrls)
+      const reusedFileNames = new Set(
+        pendingPlanImages.value.map((img) => img.fileName).filter(Boolean) as string[],
+      )
+      const remainingFiles = uploadedFiles.value.filter((f) => !reusedFileNames.has(f.name))
+      setPendingAppAttachments(appId, remainingFiles)
+      pendingPlanImages.value = []
       uploadedFiles.value = []
       const modelQuery = selectedModel.value ? `&modelName=${encodeURIComponent(selectedModel.value)}` : ''
       await router.push(`/app/chat/${appId}?useRag=${useRag.value}${modelQuery}`)

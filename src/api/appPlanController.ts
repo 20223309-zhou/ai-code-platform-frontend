@@ -24,6 +24,13 @@ export interface AppPlanItem {
   recommended?: boolean
 }
 
+export interface AppPlanImage {
+  /** 方案阶段已上传到 COS 的图片地址（生成阶段复用，不重复上传） */
+  url: string
+  /** 原始文件名 */
+  fileName?: string
+}
+
 export interface AppPlanResult {
   plans: AppPlanItem[]
   /** 需求已足够明确时为 true，前端应直接生成 */
@@ -32,25 +39,32 @@ export interface AppPlanResult {
   irrelevant?: boolean
   /** irrelevant 为 true 时给出的引导语 */
   hint?: string
+  /** 方案阶段已上传的参考图（生成阶段复用其 URL）；无图时为空 */
+  images?: AppPlanImage[]
 }
 
 /**
  * 生成设计方案。
  * 只产出方案文本，不创建应用、不扣额度、不写文件。
  *
+ * 支持带附件（multipart）：图片会先上传 COS 供模型看图，返回的 `images` 在生成阶段复用，
+ * 避免重复上传；文本附件后端会截断后拼进提示词。
+ *
  * `excludeTitles` 只在「换一个方案」时传：不传的话模型很容易又给出上一次那两个方向，
  * 用户点了半天发现还是同一套布局。
  */
 export async function generateAppPlan(
-  body: { initPrompt: string; excludeTitles?: string[] },
+  params: { initPrompt: string; excludeTitles?: string[]; files?: File[] },
   options?: { [key: string]: any },
 ) {
+  const formData = new FormData()
+  formData.append('initPrompt', params.initPrompt)
+  ;(params.excludeTitles || []).forEach((t) => formData.append('excludeTitles', t))
+  ;(params.files || []).forEach((f) => formData.append('files', f))
   return request<{ code: number; data: AppPlanResult; message?: string }>('/app/chat/plan', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    data: body,
+    // 不手动设 Content-Type，交给浏览器/axios 自动带 multipart boundary
+    data: formData,
     ...(options || {}),
   })
 }

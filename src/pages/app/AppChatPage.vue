@@ -440,7 +440,7 @@ import {
   summarizeUploadedFiles,
 } from '@/utils/chatUploads'
 import { collectPastedImageFiles } from '@/utils/clipboardUploads'
-import { takePendingAppAttachments } from '@/utils/pendingAppAttachments'
+import { takePendingAppAttachments, takePendingAppImageUrls } from '@/utils/pendingAppAttachments'
 
 import {
   CloudUploadOutlined,
@@ -609,12 +609,14 @@ const onInputPaste = (event: ClipboardEvent) => {
   result.errors.forEach((error) => message.error(error))
 }
 
-const buildFormData = (messageText: string, files: File[] = []) => {
+const buildFormData = (messageText: string, files: File[] = [], imageUrls: string[] = []) => {
   const formData = new FormData()
   formData.append('appId', String(appId.value))
   formData.append('message', messageText)
   formData.append('useRag', String(useRag.value))
   formData.append('modelName', selectedModel.value)
+  // 方案阶段已上传的图片：直接复用 URL，不再重传文件（只传一次）
+  imageUrls.forEach((url) => formData.append('imageUrls', url))
   files.forEach((file) => formData.append('files', file))
   return formData
 }
@@ -691,12 +693,23 @@ const handleSendMessage = async () => {
 }
 
 // 发送初始消息
-const sendInitialMessage = async (prompt: string, files: File[] = [], displayContent?: string) => {
+const sendInitialMessage = async (
+  prompt: string,
+  files: File[] = [],
+  displayContent?: string,
+  imageUrls: string[] = [],
+) => {
   // 添加用户消息（displayContent 只影响界面上显示什么，发给后端和入库的仍是 prompt）
   messages.value.push({
     type: 'user',
     content: displayContent || buildUserMessageContent(prompt, files),
-    attachments: files.length > 0 ? filesToAttachmentVOs(files) : undefined,
+    attachments:
+      files.length > 0 || imageUrls.length > 0
+        ? [
+            ...imageUrls.map((url) => ({ fileType: 'image', url } as API.AttachmentVO)),
+            ...filesToAttachmentVOs(files),
+          ]
+        : undefined,
   })
 
   // 添加AI消息占位符
@@ -712,8 +725,8 @@ const sendInitialMessage = async (prompt: string, files: File[] = [], displayCon
   await nextTick()
   scrollToBottom()
 
-  // 构建 FormData
-  const formData = buildFormData(prompt, files)
+  // 构建 FormData（imageUrls 为方案阶段已上传、复用的图片）
+  const formData = buildFormData(prompt, files, imageUrls)
 
   // 开始生成
   isGenerating.value = true
@@ -1094,7 +1107,8 @@ const fetchAppInfo = async () => {
           // 真正的新应用才发送初始消息
           initialMessageSent.value = true
           const pendingFiles = takePendingAppAttachments(id)
-          await sendInitialMessage(appInfo.value.initPrompt, pendingFiles)
+          const pendingImageUrls = takePendingAppImageUrls(id)
+          await sendInitialMessage(appInfo.value.initPrompt, pendingFiles, undefined, pendingImageUrls)
         }
       }
     } else {
