@@ -2453,7 +2453,9 @@ onUnmounted(() => {
 }
 
 .selected-element-alert {
-  margin: 0 16px;
+  /* 右侧留出浮动工具列（.chat-tools 距右 16px + 36px 按钮）的位置，
+     否则 a-alert 的关闭按钮会被那列浮动按钮盖住，用户清不掉选中元素 */
+  margin: 0 64px 0 16px;
 }
 
 /* ───── 对话区浮动工具（目录 / 回到顶部 / 回到底部） ───── */
