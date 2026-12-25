@@ -128,6 +128,23 @@
                     <MarkdownRenderer :content="block.text" />
                   </div>
                 </div>
+                <div v-else-if="block.type === 'tool'" class="tool-call-block" :class="`is-${block.status || 'success'}`">
+                  <div class="tool-call-row">
+                    <span class="tool-call-icon"><ToolIcon :name="block.toolName" /></span>
+                    <span class="tool-call-text">{{ block.text }}</span>
+                    <button
+                      v-if="block.detail"
+                      type="button"
+                      class="tool-call-toggle"
+                      @click="block.expanded = !block.expanded"
+                    >
+                      {{ block.expanded ? '收起' : '详情' }}
+                    </button>
+                  </div>
+                  <div v-if="block.expanded && block.detail" class="tool-call-detail">
+                    <MarkdownRenderer :content="block.detail" />
+                  </div>
+                </div>
                 <MarkdownRenderer v-else-if="block.text" :content="block.text" :streaming="message.loading" />
                 </template>
                 </template>
@@ -437,6 +454,7 @@ import { DEFAULT_MODEL_NAME, loadModelOptions, pickDefaultModelName } from '@/ut
 import request from '@/request'
 
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
+import ToolIcon from '@/components/ToolIcon.vue'
 import AppDetailModal from '@/components/AppDetailModal.vue'
 import DeploySuccessModal from '@/components/DeploySuccessModal.vue'
 import PlanChoiceModal from '@/components/PlanChoiceModal.vue'
@@ -478,10 +496,24 @@ const appId = ref<any>()
 
 // 对话相关
 interface MessageBlock {
-  type: 'thinking' | 'content'
+  type: 'thinking' | 'content' | 'tool'
   text: string
-  /** 单段思考的展开状态；全局 allThinkingExpanded 打开时优先展示 */
+  /** 单段思考/工具详情的展开状态；思考还受全局 allThinkingExpanded 控制 */
   expanded?: boolean
+  /** 以下字段仅 tool 块使用 */
+  toolName?: string
+  status?: string
+  detail?: string
+  /** 流式阶段用于把 pending 帧与 executed 帧合并为同一块（历史恢复时无此字段） */
+  toolId?: string
+}
+
+interface ToolFramePayload {
+  id?: string
+  toolName?: string
+  status?: string
+  text?: string
+  detail?: string
 }
 
 interface Message {
@@ -518,12 +550,15 @@ const isAfterId = (id?: string | number, base?: string | number | null): boolean
 const toMessageBlocks = (blocks?: API.ChatHistoryBlockVO[]): MessageBlock[] | undefined =>
   blocks?.length
     ? blocks.map((b) => ({
-        type: b.type === 'thinking' ? 'thinking' : 'content',
+        type: b.type === 'thinking' ? 'thinking' : b.type === 'tool' ? 'tool' : 'content',
         text: b.text || '',
+        toolName: b.toolName,
+        status: b.status,
+        detail: b.detail,
       }))
     : undefined
 
-const appendMessageBlock = (message: Message, type: MessageBlock['type'], text: string) => {
+const appendMessageBlock = (message: Message, type: 'thinking' | 'content', text: string) => {
   if (!text) return
   if (!message.blocks) message.blocks = []
   const last = message.blocks[message.blocks.length - 1]
@@ -532,6 +567,34 @@ const appendMessageBlock = (message: Message, type: MessageBlock['type'], text: 
   } else {
     message.blocks.push({ type, text })
   }
+}
+
+/**
+ * 流式工具帧：同一 tool call id 的 pending 帧与 executed 帧合并为同一个 tool 块；
+ * 历史恢复没有 id，每次调用各自成块。
+ */
+const upsertToolBlock = (message: Message, payload: ToolFramePayload) => {
+  if (!message.blocks) message.blocks = []
+  const toolId = payload.id ? String(payload.id) : ''
+  const existing = toolId
+    ? message.blocks.find((b) => b.type === 'tool' && b.toolId === toolId)
+    : undefined
+  if (existing) {
+    if (payload.toolName) existing.toolName = payload.toolName
+    if (payload.status) existing.status = payload.status
+    if (payload.text) existing.text = payload.text
+    if (payload.detail) existing.detail = payload.detail
+    return
+  }
+  message.blocks.push({
+    type: 'tool',
+    text: payload.text || '',
+    toolName: payload.toolName,
+    status: payload.status || 'success',
+    detail: payload.detail,
+    toolId: toolId || undefined,
+    expanded: false,
+  })
 }
 
 const toggleThinkingBlock = (message: Message, block: MessageBlock) => {
@@ -1118,6 +1181,16 @@ const generateCode = async (formData: FormData, aiMessageIndex: number) => {
                   // 推理过程：按到达顺序开新段，不混入回答正文
                   appendMessageBlock(messages.value[aiMessageIndex], 'thinking', inner.data || '')
                   messages.value[aiMessageIndex].loading = false
+                } else if (inner.type === 'tool') {
+                  // 工具调用结构化帧：pending / executed 按 id 合并为同一个 tool 块；
+                  // 完成态的摘要计入 content，与后端 chatHistoryStringBuilder 口径一致
+                  upsertToolBlock(messages.value[aiMessageIndex], inner as ToolFramePayload)
+                  if (inner.status !== 'pending' && inner.text) {
+                    fullContent += `\n\n${inner.text}\n\n`
+                    messages.value[aiMessageIndex].content = fullContent
+                  }
+                  messages.value[aiMessageIndex].loading = false
+                  autoScrollIfNearBottom()
                 } else if (inner.type === 'error') {
                   // 模型侧失败帧：说明连接是好的，是模型（限流/超时/上游 5xx）失败。
                   // 与服务端 promise 的 "network error" 区分开，文案才能准确。
@@ -2110,6 +2183,73 @@ onUnmounted(() => {
   box-shadow: 0 2px 10px rgba(var(--ai-ink-rgb), 0.05);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+}
+
+.tool-call-block {
+  margin: 6px 0;
+  border: 1px solid var(--ai-border-soft);
+  border-radius: 8px;
+  background: rgba(var(--ai-ink-rgb), 0.02);
+  overflow: hidden;
+}
+
+.tool-call-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ai-text);
+}
+
+.tool-call-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--ai-muted);
+}
+
+.tool-call-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-call-toggle {
+  flex-shrink: 0;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--ai-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tool-call-toggle:hover {
+  color: var(--ai-primary);
+}
+
+.tool-call-detail {
+  padding: 8px 12px;
+  border-top: 1px solid var(--ai-border-soft);
+  font-size: 12px;
+}
+
+.tool-call-block.is-pending .tool-call-icon {
+  color: var(--ai-primary);
+  animation: thinking-pulse 1.4s ease-in-out infinite;
+}
+
+.tool-call-block.is-fail {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.03);
+}
+
+.tool-call-block.is-fail .tool-call-icon,
+.tool-call-block.is-fail .tool-call-text {
+  color: #d93025;
 }
 
 .thinking-bubble {

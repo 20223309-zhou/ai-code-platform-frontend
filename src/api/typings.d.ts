@@ -180,10 +180,16 @@ declare namespace API {
     updateTime?: string
   }
 
-  /** AI 展示分段：thinking（深度思考）或 content（正文/工具展示） */
+  /** AI 展示分段：thinking（深度思考）、content（正文）或 tool（工具调用） */
   type ChatHistoryBlockVO = {
     type?: string
     text?: string
+    /** 工具英文名（仅 tool 块） */
+    toolName?: string
+    /** 工具执行状态 success / fail / pending（仅 tool 块） */
+    status?: string
+    /** 工具详情 Markdown（仅 tool 块，前端默认折叠） */
+    detail?: string
   }
 
   /** 附件元数据（列表场景不吐正文，content 恒为 null） */
