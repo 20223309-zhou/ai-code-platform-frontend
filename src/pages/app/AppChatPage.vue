@@ -492,6 +492,8 @@ interface Message {
   loading?: boolean
   /** AI 回复的有序展示分段（思考按轮次紧邻对应正文/工具动作） */
   blocks?: MessageBlock[]
+  /** 后端 chat_history 行 id：历史消息才有，用于快照轮询校验归属（实时流不经过轮询） */
+  serverId?: string | number
   createTime?: string
 }
 
@@ -711,6 +713,8 @@ const handleSendMessage = async () => {
   if ((!userInput.value.trim() && uploadedFiles.value.length === 0) || isGenerating.value) {
     return
   }
+  // 新轮次开始前停掉旧的快照轮询，避免它把上一轮检查点写进本轮占位气泡
+  stopSnapshotPolling()
 
   const filesToSend = [...uploadedFiles.value]
   let nextMessage = userInput.value.trim() || '(上传了参考文件)'
@@ -767,6 +771,8 @@ const sendInitialMessage = async (
   displayContent?: string,
   imageUrls: string[] = [],
 ) => {
+  // 新轮次开始前停掉旧的快照轮询，避免它把上一轮检查点写进本轮占位气泡
+  stopSnapshotPolling()
   // 添加用户消息（displayContent 只影响界面上显示什么，发给后端和入库的仍是 prompt）
   messages.value.push({
     type: 'user',
@@ -1289,8 +1295,9 @@ const reloadCheckpointContent = async (aiMessageIndex: number, roundBaseId: stri
     const records = res.data.data?.records
     if (res.data.code !== 0 || !records || records.length === 0) return
     // 只认本轮开始后写入的 AI 消息：流建立前失败时本轮可能没有 AI 行，
-    // 此时绝不采用上一轮的记录（否则会把旧正文与旧失败标记整段覆盖过来）
-    const lastAi = [...records].reverse().find(
+    // 此时绝不采用上一轮的记录（否则会把旧正文与旧失败标记整段覆盖过来）。
+    // records 已经按 createTime/id 降序（最新在前），直接 find 命中的就是最新满足条件的一条
+    const lastAi = records.find(
       (r) => r.messageType === 'ai' && isAfterId(r.id, roundBaseId),
     )
     if (!lastAi) return
@@ -1386,15 +1393,27 @@ const refreshStreamingSnapshot = async () => {
     const res = await listAppChatHistory({ appId: id as any, pageSize: 10 })
     const records = res.data.data?.records
     if (res.data.code !== 0 || !records || records.length === 0) return
-    const lastAi = [...records].reverse().find((r) => r.messageType === 'ai')
+    // 后端按 createTime/id 降序返回（最新在前），第一条 AI 才是最新检查点
+    const lastAi = records.find((r) => r.messageType === 'ai')
     if (!lastAi) return
     const index = messages.value.map((m) => m.type).lastIndexOf('ai')
     if (index < 0) return
+    const current = messages.value[index]
+    // 归属校验：只有当前气泡仍是「生成中」快照、且就是服务端这一条记录时才允许覆盖；
+    // 用户已发起新一轮（新占位消息没有 serverId / 不带快照标记）时直接停轮询，避免旧内容串到新气泡
+    if (!current.serverId || String(current.serverId) !== String(lastAi.id)) {
+      stopSnapshotPolling()
+      return
+    }
+    if (!current.content?.includes(STREAMING_HINT)) {
+      stopSnapshotPolling()
+      return
+    }
     const content = lastAi.text || ''
     const blocks = toMessageBlocks(lastAi.blocks)
-    messages.value[index].content = content
-    if (blocks) messages.value[index].blocks = blocks
-    else delete messages.value[index].blocks
+    current.content = content
+    if (blocks) current.blocks = blocks
+    else delete current.blocks
     if (!content.includes(STREAMING_HINT)) {
       stopSnapshotPolling()
     }
@@ -1406,8 +1425,10 @@ const refreshStreamingSnapshot = async () => {
 }
 
 const startSnapshotPollingIfNeeded = () => {
+  // 正在生成时不需要快照轮询；新消息占位（空内容）也不会带「生成中」标记，不会启动
+  if (isGenerating.value) return
   const lastAi = [...messages.value].reverse().find((m) => m.type === 'ai')
-  if (!lastAi || !lastAi.content.includes(STREAMING_HINT)) return
+  if (!lastAi || !lastAi.content?.includes(STREAMING_HINT)) return
   stopSnapshotPolling()
   snapshotTimer = setInterval(refreshStreamingSnapshot, 3000)
 }
@@ -1425,6 +1446,7 @@ const loadInitialHistory = async (appIdStr: string) => {
             type: r.messageType === 'ai' ? 'ai' : 'user',
             content: r.text || '',
             blocks: toMessageBlocks(r.blocks),
+            serverId: r.id,
             attachments: r.attachments,
             createTime: r.createTime,
           }))
@@ -1462,6 +1484,7 @@ const loadMoreHistory = async () => {
             type: r.messageType === 'ai' ? 'ai' : 'user',
             content: r.text || '',
             blocks: toMessageBlocks(r.blocks),
+            serverId: r.id,
             attachments: r.attachments,
             createTime: r.createTime,
           }))
