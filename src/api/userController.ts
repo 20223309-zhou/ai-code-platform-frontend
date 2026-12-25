@@ -26,6 +26,18 @@ export async function deleteUser(body: API.DeleteRequest, options?: { [key: stri
   })
 }
 
+/** 批量删除用户 POST /user/delete/batch */
+export async function batchDeleteUsers(body: API.BatchDeleteRequest, options?: { [key: string]: any }) {
+  return request<API.BaseResponseBatchDeleteResultVO>('/user/delete/batch', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    data: body,
+    ...(options || {}),
+  })
+}
+
 export async function getCaptcha(captchaKey?: string, options?: { [key: string]: any }) {
   return request<API.BaseResponseMapStringString>('/user/getCaptcha', {
     method: 'POST',

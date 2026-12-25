@@ -38,6 +38,18 @@ export async function deleteAppByAdmin(body: API.DeleteRequest, options?: { [key
   })
 }
 
+/** 管理员批量删除应用 POST /app/admin/delete/batch */
+export async function batchDeleteAppsByAdmin(body: API.BatchDeleteRequest, options?: { [key: string]: any }) {
+  return request<API.BaseResponseBatchDeleteResultVO>('/app/admin/delete/batch', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    data: body,
+    ...(options || {}),
+  })
+}
+
 /** 此处后端没有提供注释 GET /app/admin/get/vo */
 export async function getAppVoByIdByAdmin(
   // 叠加生成的Param类型 (非body参数swagger默认没有生成对象)

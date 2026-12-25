@@ -30,6 +30,19 @@
     </a-form>
     <a-divider />
 
+    <div class="table-toolbar">
+      <a-popconfirm
+        title="确定批量删除选中的应用吗？将同步清理其代码目录与线上封面，且不可恢复。"
+        ok-text="确定"
+        cancel-text="取消"
+        @confirm="doBatchDelete"
+      >
+        <a-button danger :disabled="selectedRowKeys.length === 0" :loading="batchDeleting">
+          批量删除 ({{ selectedRowKeys.length }})
+        </a-button>
+      </a-popconfirm>
+    </div>
+
     <!-- 表格 -->
     <a-table
       :columns="columns"
@@ -37,6 +50,8 @@
       :pagination="pagination"
       @change="doTableChange"
       :scroll="{ x: 1450 }"
+      :row-selection="{ selectedRowKeys, onChange: onSelectionChange }"
+      row-key="id"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'cover'">
@@ -101,7 +116,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
-import { listAppVoByPageByAdmin, deleteAppByAdmin, updateAppByAdmin } from '@/api/appController'
+import { listAppVoByPageByAdmin, deleteAppByAdmin, batchDeleteAppsByAdmin, updateAppByAdmin } from '@/api/appController'
 import { CODE_GEN_TYPE_OPTIONS, formatCodeGenType } from '@/utils/codeGenTypes'
 import { formatTime } from '@/utils/time'
 
@@ -270,6 +285,47 @@ const deleteApp = async (id: string | undefined) => {
     message.error('删除失败')
   }
 }
+
+const selectedRowKeys = ref<Array<string | number>>([])
+const batchDeleting = ref(false)
+
+const onSelectionChange = (keys: Array<string | number>) => {
+  selectedRowKeys.value = keys
+}
+
+const doBatchDelete = async () => {
+  if (selectedRowKeys.value.length === 0) return
+  batchDeleting.value = true
+  try {
+    const ids = selectedRowKeys.value.map((id) => String(id))
+    const res = await batchDeleteAppsByAdmin({ ids })
+    if (res.data.code === 0) {
+      const result = res.data.data
+      const success = result?.success ?? 0
+      const fail = result?.fail ?? 0
+      if (fail > 0) {
+        const reasons = (result?.failedReasons ?? [])
+          .slice(0, 2)
+          .map((r) => r.slice(0, 60))
+          .join('；')
+        message.warning(
+          `成功删除 ${success} 个应用，失败 ${fail} 个${reasons ? `：${reasons}` : ''}`,
+        )
+      } else {
+        message.success(`成功删除 ${success} 个应用`)
+      }
+      selectedRowKeys.value = []
+      fetchData()
+    } else {
+      message.error('批量删除失败，' + (res.data.message || '未知错误'))
+    }
+  } catch (error) {
+    console.error('批量删除失败：', error)
+    message.error('批量删除失败')
+  } finally {
+    batchDeleting.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -280,6 +336,10 @@ const deleteApp = async (id: string | undefined) => {
   border-radius: 16px;
   margin-top: 16px;
   box-shadow: var(--ai-card-shadow);
+}
+
+.table-toolbar {
+  margin-bottom: 12px;
 }
 
 .no-cover {

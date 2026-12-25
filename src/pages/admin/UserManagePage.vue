@@ -20,12 +20,26 @@
       </a-form-item>
     </a-form>
     <a-divider />
+    <div class="table-toolbar">
+      <a-popconfirm
+        title="确定批量删除选中的用户吗？将级联删除其名下全部应用与对话历史，且不可恢复。"
+        ok-text="确定"
+        cancel-text="取消"
+        @confirm="doBatchDelete"
+      >
+        <a-button danger :disabled="selectedRowKeys.length === 0" :loading="batchDeleting">
+          批量删除 ({{ selectedRowKeys.length }})
+        </a-button>
+      </a-popconfirm>
+    </div>
     <!-- 表格 -->
     <a-table
       :columns="columns"
       :data-source="data"
       :pagination="pagination"
       @change="doTableChange"
+      :row-selection="{ selectedRowKeys, onChange: onSelectionChange }"
+      row-key="id"
     >
       <template #bodyCell="{ column, record }">
         <template v-if="column.dataIndex === 'userAvatar'">
@@ -92,7 +106,7 @@
 </template>
 <script lang="ts" setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { deleteUser, listUserVoByPage, updateUser } from '@/api/userController.ts'
+import { batchDeleteUsers, deleteUser, listUserVoByPage, updateUser } from '@/api/userController.ts'
 import { message } from 'ant-design-vue'
 import dayjs from 'dayjs'
 
@@ -154,6 +168,47 @@ const doDelete = async (id: string | undefined) => {
     fetchData()
   } else {
     message.error('删除失败')
+  }
+}
+
+const selectedRowKeys = ref<Array<string | number>>([])
+const batchDeleting = ref(false)
+
+const onSelectionChange = (keys: Array<string | number>) => {
+  selectedRowKeys.value = keys
+}
+
+const doBatchDelete = async () => {
+  if (selectedRowKeys.value.length === 0) return
+  batchDeleting.value = true
+  try {
+    const ids = selectedRowKeys.value.map((id) => String(id))
+    const res = await batchDeleteUsers({ ids })
+    if (res.data.code === 0) {
+      const result = res.data.data
+      const success = result?.success ?? 0
+      const fail = result?.fail ?? 0
+      if (fail > 0) {
+        const reasons = (result?.failedReasons ?? [])
+          .slice(0, 2)
+          .map((r) => r.slice(0, 60))
+          .join('；')
+        message.warning(
+          `成功删除 ${success} 个用户，失败 ${fail} 个${reasons ? `：${reasons}` : ''}`,
+        )
+      } else {
+        message.success(`成功删除 ${success} 个用户`)
+      }
+      selectedRowKeys.value = []
+      fetchData()
+    } else {
+      message.error('批量删除失败，' + (res.data.message || '未知错误'))
+    }
+  } catch (error) {
+    console.error('批量删除失败：', error)
+    message.error('批量删除失败')
+  } finally {
+    batchDeleting.value = false
   }
 }
 
@@ -230,6 +285,9 @@ onMounted(() => { fetchData() })
 }
 #userManagePage :deep(.ant-form-item-label > label) {
   color: var(--ai-text);
+}
+.table-toolbar {
+  margin-bottom: 12px;
 }
 /* 编辑弹窗样式修复 */
 #userManagePage :deep(.ant-radio-wrapper) {

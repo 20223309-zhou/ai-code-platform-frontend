@@ -72,6 +72,23 @@ declare namespace API {
     message?: string
   }
 
+  type BatchDeleteResultVO = {
+    /** 去重后的待删除总数 */
+    total?: number
+    /** 成功删除数 */
+    success?: number
+    /** 删除失败数 */
+    fail?: number
+    /** 每条失败的原因 */
+    failedReasons?: string[]
+  }
+
+  type BaseResponseBatchDeleteResultVO = {
+    code?: number
+    data?: BatchDeleteResultVO
+    message?: string
+  }
+
   type BaseResponseLoginUserVO = {
     code?: number
     data?: LoginUserVO
@@ -239,6 +256,10 @@ declare namespace API {
 
   type DeleteRequest = {
     id?: IdType
+  }
+
+  type BatchDeleteRequest = {
+    ids?: IdType[]
   }
 
   type downloadAppCodeParams = {
