@@ -402,7 +402,8 @@ onMounted(async () => {
             v-model:value="userPrompt"
             placeholder="例如：帮我创建一个现代 AI SaaS 官网，带定价、案例、登录和控制台页面"
             :rows="3"
-            :maxlength="1000"
+            :maxlength="3000"
+            show-count
             class="prompt-input"
             @keydown.enter.prevent="createApp"
             @paste="onPromptPaste"
@@ -727,9 +728,11 @@ onMounted(async () => {
   margin-bottom: 12px;
 }
 
-:deep(.prompt-input.ant-input) {
+:deep(.prompt-input.ant-input),
+:deep(.prompt-input textarea.ant-input) {
   min-height: 96px;
-  padding: 12px 60px 12px 14px;
+  /* 底部多留 14px，给 show-count 的字数统计腾位置 */
+  padding: 12px 60px 26px 14px;
   border: 1px solid rgba(var(--ai-ink-rgb), 0.12);
   border-radius: var(--ai-control-radius);
   /* 输入框比卡片亮一档，靠明度差区分边界（深色 UI 的通用做法） */
@@ -748,11 +751,25 @@ onMounted(async () => {
               background 0.3s ease;
 }
 
-:deep(.prompt-input.ant-input:hover) {
+/* show-count 的计数器：Ant 默认 float:right 排在 textarea 下方，这里改为绝对定位，
+   放到右下角生成按钮左侧，不占文档流也不遮按钮 */
+:deep(.prompt-input.ant-input-textarea-show-count::after) {
+  position: absolute;
+  right: 62px;
+  bottom: 8px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--ai-muted);
+  pointer-events: none;
+}
+
+:deep(.prompt-input.ant-input:hover),
+:deep(.prompt-input textarea.ant-input:hover) {
   background: var(--ai-surface-soft);
 }
 
 :deep(.prompt-input.ant-input:focus),
+:deep(.prompt-input textarea.ant-input:focus),
 :deep(.prompt-input.ant-input-focused) {
   border-color: rgba(var(--ai-accent-rgb), 0.45);
   background: rgba(var(--ai-surface-rgb), 0.45);
@@ -761,7 +778,8 @@ onMounted(async () => {
     0 0 24px rgba(var(--ai-accent-rgb), 0.06);
 }
 
-:deep(.prompt-input.ant-input::placeholder) {
+:deep(.prompt-input.ant-input::placeholder),
+:deep(.prompt-input textarea.ant-input::placeholder) {
   color: var(--ai-muted);
   font-style: italic;
   letter-spacing: 0.01em;
@@ -1487,7 +1505,8 @@ onMounted(async () => {
     max-width: 100%;
   }
 
-  :deep(.prompt-input.ant-input) {
+  :deep(.prompt-input.ant-input),
+  :deep(.prompt-input textarea.ant-input) {
     min-height: 120px;
   }
 
@@ -1539,19 +1558,22 @@ onMounted(async () => {
 }
 
 /* ───────── 输入区 ───────── */
-#homePage :deep(.prompt-input.ant-input) {
+#homePage :deep(.prompt-input.ant-input),
+#homePage :deep(.prompt-input textarea.ant-input) {
   background: var(--ai-surface-soft);
   border: 1px solid var(--ai-border);
   border-radius: var(--ai-control-radius);
   color: var(--ai-title);
 }
 
-#homePage :deep(.prompt-input.ant-input:hover) {
+#homePage :deep(.prompt-input.ant-input:hover),
+#homePage :deep(.prompt-input textarea.ant-input:hover) {
   background: var(--ai-surface-soft);
   border-color: var(--ai-border);
 }
 
 #homePage :deep(.prompt-input.ant-input:focus),
+#homePage :deep(.prompt-input textarea.ant-input:focus),
 #homePage :deep(.prompt-input.ant-input-focused) {
   background: var(--ai-surface-soft);
   border-color: rgba(var(--ai-accent-rgb), 0.35);
@@ -1559,7 +1581,8 @@ onMounted(async () => {
   box-shadow: 0 0 0 3px rgba(var(--ai-accent-rgb), 0.12);
 }
 
-#homePage :deep(.prompt-input.ant-input::placeholder) {
+#homePage :deep(.prompt-input.ant-input::placeholder),
+#homePage :deep(.prompt-input textarea.ant-input::placeholder) {
   font-style: normal;
 }
 
